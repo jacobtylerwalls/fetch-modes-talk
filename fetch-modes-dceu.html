@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+
+        <title>reveal.js</title>
+
+        <link rel="stylesheet" href="dist/reset.css">
+        <link rel="stylesheet" href="dist/reveal.css">
+        <link rel="stylesheet" href="dist/theme/black.css">
+
+        <!-- Theme used for syntax highlighted code -->
+        <link rel="stylesheet" href="plugin/highlight/zenburn.css">
+
+        <style>
+			:root {
+				--r-background: #3f544d;
+				--r-background-color: #3f544d;
+			}
+            .reveal h1, .reveal h2, .reveal h3, .reveal h4, .reveal h5, .reveal h6 {
+                text-transform: none;
+                margin-bottom: 4rem;
+            }
+            li {
+                line-height: 160%;
+            }
+            .reveal pre code {
+                max-height: 600px;
+				line-height: 125%;
+            }
+            a {
+                font-size: x-large;
+            }
+			p {
+				font-size: 3rem;
+			}
+			span {
+				font-size: 1.25rem;
+			}
+			.reveal blockquote {
+				font-size: 2rem;
+				text-align: left;
+				width: 90%;
+			}
+			footer {
+				position: fixed;
+				bottom: 30px;
+				left: 10px;
+				width: 100%;
+				text-align: center;
+				font-size: 48px;
+				/* scale: 1.25; */
+			}
+        </style>
+    </head>
+	<body>
+		<div class="reveal">
+			<div class="slides">
+				<section>
+					<h2>Auto-prefetching with model field fetch modes in Django 6.1</h2>
+					<h4>Jacob Walls</h4>
+					<h4>DjangoCon Europe | April 2026</h4>
+					<aside class="notes">Omar Abou Mrad</aside>
+				</section>
+				<section>
+                    <h3><em>hello</em></h3>
+                    <ul style="font-size: xx-large">
+                        <li>github: @jacobtylerwalls</li>
+						<li>Django user: music, civic, and cultural heritage applications</li>
+						<li>Django contributor: since 2020</li>
+                        <li>Django Fellow: since 2025</li>
+                    </ul>
+                </section>
+				<section>
+					<h3>In this talk</h3>
+					<ul>
+						<li>Background</li>
+						<li class="fragment">What failure modes this addresses</li>
+						<li class="fragment"><pre>FETCH_ONE, FETCH_PEERS, RAISE</pre></li>
+						<li class="fragment">How we got here</li>
+						<li class="fragment">Laziness</li>
+						<li class="fragment">Use with model managers</li>
+						<li class="fragment">Extensions</li>
+					</ul>
+				</section>
+				<section>
+					<h3>Goals</h3>
+					<ul>
+						<li>Inspire usability feedback</li>
+						<li class="fragment">Inspire pre-release testing</li>
+						<li class="fragment">
+							Inspire pre-pre-release testing:<br>
+							pip install git+https://github.com/django/django
+						</li>
+						<li class="fragment">Inspire further development</li>
+					</ul>
+				</section>
+				<section>
+					<p class="fragment">The ORM defers relations by default.</p>
+					<pre><code data-trim class="language-python">
+						books = Book.objects.all()
+						for book in books:
+							print(book.author.name)
+							# next loop iteration: another query!
+					</code></pre>
+					<p style="font-size: xx-large;">1 query for books, n queries for each book's author</p>
+				</section>
+
+				<section>
+					<h2>* -> 1</h2>
+					<div class="fragment">
+						<p><code>select_related(relation_names)</code></p>
+						<p>1 query: </code>INNER JOIN</code></p>
+					</div>
+				</section>
+				<section>
+					<h2>* -> many</h2>
+					<div class="fragment">
+						<p><code>prefetch_related(relation_names)</code></p>
+						<p>+1 query/relation: </code>WHERE related.id IN (query 1)</code></p>
+					</div>
+					<p class="fragment">You can also use prefetch_related() in the * -> 1 direction!</p>
+				</section>
+
+				<section>
+					<p>Failure modes</p>
+					<ul>
+						<li class="fragment">Not enough relations specified</li>
+						<li class="fragment">Too many relations specified</li>
+						<li class="fragment">Distance between queryset definition and use</li>
+						<aside class="notes">a much bigger distance to consider: what if the queryset can from somewhere outside your control?</aside>
+					</ul>
+				</section>
+				<section>
+				<!-- <section>
+					<h3>View and Template</h3>
+					<pre class="fragment"><code data-trim class="language-python">
+					</code></pre>
+				</section>
+				<section>
+					<h3>Model methods, utilities</h3>
+					<pre class="fragment"><code data-trim class="language-python">
+					</code></pre>
+				</section> -->
+				<section>
+					<h2>Instrumentation?</h2>
+				</section>
+				<section>
+					<h2>Fetch modes:</h2>
+					<p>strategies for fetching a model field (or not)</p>
+				</section>
+								<section>
+				<table border="1" cellpadding="8" cellspacing="0">
+				<tr>
+					<td><pre>.fetch_mode(models.FETCH_ONE)</pre></td>
+					<td style="font-size: xx-large;">Status quo</td>
+				</tr>
+				<tr class="fragment">
+					<td><pre>.fetch_mode(models.FETCH_PEERS)</pre></td>
+					<td style="font-size: xx-large;">
+						Fetch a deferred field for all instances that came from the same queryset
+					</td>
+				</tr>
+				<tr class="fragment">
+					<td><pre>.fetch_mode(models.RAISE)</pre></td>
+					<td style="font-size: xx-large;">
+						<pre><code data-trim>FieldFetchBlocked:
+Fetching of Book.author blocked.</code></pre>
+					</td>
+				</tr>
+				</table>
+				</section>
+				<section>
+					<pre><code data-trim class="language-python">
+						books = Book.objects.fetch_mode(models.FETCH_PEERS)
+						for book in books:
+							print(book.author.name)
+							# next loop iteration: no additional query!
+					</code></pre>
+					<ul>
+						<li>like prefetch_related()...</li>
+						<li class="fragment">the follow-up queries are on-demand</li>
+						<li class="fragment">no list of relations to fetch</li>
+						<li class="fragment">for single-valued relationships, potentially replacing select_related()</li>
+					</ul>
+				</section>
+				<section>
+					<h2>How we got here</h2>
+					<ul style="font-size: xx-large;">
+						<li>2012 (Django 1.4): prefetch_related() lands</li>
+						<li class="fragment">2013: django-developers discussion</li>
+						<li class="fragment">2017: ticket accepted (Gordon Wrigley)</li>
+						<li class="fragment">2022: DjangoCon US Keynote (Simon Charette)</li>
+						<li class="fragment">2025: Django PR merged (Adam Johnson & others)</li>
+						<li class="fragment">August 2026: Django 6.1</li>
+					</ul>
+				</section>
+				<section>
+					<img src="../img/django-61.png">
+				</section>
+				<section>
+					<h3>What is affected?</h3>
+					<ul>
+						<li>ForeignKey</li>
+						<li>OneToOneField and reverse accessor</li>
+						<li>Fields deferred with defer() or only()</li>
+						<li>Generic relations</li>
+					</ul>
+				</section>
+				<section>
+					<h3>Related managers are not affected</h3>
+					<pre>
+						<code data-trim class="language-python">
+						for author in Author.objects.fetch_mode(models.FETCH_PEERS):
+							# N queries for N authors
+							for book in author.books.all():
+								print(book._state.fetch_mode)
+						</code>
+					</pre>
+					<pre class="fragment">
+						<code data-trim class="language-python">
+							&lt;django.db.models.fetch_modes.FetchPeers object at 0x...&gt;
+						</code>
+					</pre>
+				</section>
+				<section data-auto-animate>
+					<h4>A pessimization</h4>
+					<pre data-id="not-helpful">
+						<code data-trim class="language-python" data-line-numbers>
+							books = Book.objects.fetch_mode(models.FETCH_PEERS)
+							book = list(books)[0]
+							book.author
+						</code>
+					</pre>
+				</section>
+				<section data-auto-animate>
+					<h4>A fix</h4>
+					<pre data-id="not-helpful">
+						<code data-trim class="language-python" data-line-numbers>
+							books = Book.objects.fetch_mode(models.FETCH_PEERS)
+							book = books[0]
+							book.author
+						</code>
+					</pre>
+				</section>
+				<section>
+					<h4>FETCH_ONE needed?</h4>
+					<pre>
+						<code data-trim class="language-python" data-line-numbers>
+							books = Book.objects.fetch_mode(models.FETCH_PEERS)
+							for book in books:
+								# First iteration: author not fetched yet
+								# Second iteration: author already fetched
+								book.do_something_affecting_authors()
+								book.author
+						</code>
+					</pre>
+				</section>
+				<section>
+					<h3>Doubling down on lazy data fetching</h3>
+					<pre>
+						<code data-trim class="language-python">
+							books = Book.objects.fetch_mode(models.FETCH_PEERS)
+							book = books[0]
+
+							# elsewhere: Author.objects.all().delete()
+
+							book.author
+						</code>
+					</pre>
+				</section>
+				<section>
+					<pre>
+						<code data-trim class="language-python">
+							class FetchPeersManager(models.Manager):
+								def get_queryset(self):
+									return super().get_queryset().fetch_mode(models.FETCH_PEERS)
+
+							class Book(models.Model):
+							    author = models.ForeignKey(
+									Author, models.CASCADE, related_name="books"
+								)
+
+								objects = FetchPeersManager()
+								# objects = FetchPeersManager.from_queryset(BookQuerySet)()
+						</code>
+					</pre>
+				</section>
+				<section>
+					<pre data-id="animated-2" data-auto-animate>
+						<code data-trim class="language-python">
+							books = Book.objects.fetch_mode(models.RAISE)
+							book = books[0]
+							book.author
+
+							django.core.exceptions.FieldFetchBlocked:
+							  Fetching of Book.author blocked.
+						</code>
+					</pre>
+				</section>
+				<section>
+					<h3>Writing your own fetch mode</h3>
+					<pre class="fragment">
+						<code data-trim class="language-python">
+import warnings
+from django.core.exceptions import FieldFetchBlocked
+from django.db import models
+from django.db.models.fetch_modes import (
+    FetchMode, FetchOne, Raise
+)
+from django.utils.deprecation import django_file_prefixes
+
+class Warn(FetchMode):
+    def fetch(self, fetcher, instance):
+        try:
+            Raise.fetch(self, fetcher, instance)
+        except FieldFetchBlocked as e:
+            warnings.warn(
+                str(e),
+                RuntimeWarning,
+                skip_file_prefixes=django_file_prefixes(),
+            )
+        return FetchOne.fetch(self, fetcher, instance)
+						</code>
+					</pre>
+					<aside class="notes">Jump to dry orm for this one</aside>
+				</section>
+				<section>
+					<h2>Sprints!</h2>
+				</section>
+			</div>
+			<footer>
+				<a href="https://dryorm.xterm.info/fetch-modes-simple">https://dryorm.xterm.info/fetch-modes-simple</a>
+			</footer>
+		</div>
+
+		<script src="dist/reveal.js"></script>
+		<script src="dist/plugin/notes.js"></script>
+		<script src="dist/plugin/markdown.js"></script>
+		<script src="dist/plugin/highlight.js"></script>
+		<script>
+			// More info about initialization & config:
+			// - https://revealjs.com/initialization/
+			// - https://revealjs.com/config/
+			Reveal.initialize({
+				hash: true,
+
+				// Learn about plugins: https://revealjs.com/plugins/
+				plugins: [RevealMarkdown, RevealHighlight, RevealNotes],
+			});
+		</script>
+	</body>
+</html>
